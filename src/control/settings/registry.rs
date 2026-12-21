@@ -280,6 +280,40 @@ pub(super) const KEYS: &[Key] = &[
         "The dictation language",
         MODEL_CHANGE,
     ),
+    optional(
+        "providers.active",
+        Kind::Choice(&[
+            "openai",
+            "gemini",
+            "xai",
+            "mistral",
+            "groq",
+            "deepgram",
+            "assemblyai",
+            "elevenlabs",
+            "together",
+            "openrouter",
+            "custom",
+        ]),
+        "Cloud transcription provider; none (the default) uses the local speech model. \
+         API keys live in providers.json, not settings.json",
+    ),
+    key(
+        "providers.models",
+        Kind::Json,
+        "Per-provider model overrides as a JSON object, e.g. {\"openai\":\"gpt-transcribe\"}; \
+         a missing provider uses its default model",
+    ),
+    optional(
+        "providers.custom_base_url",
+        Kind::Text,
+        "Base URL for the Custom OpenAI-compatible provider, up to /v1",
+    ),
+    optional(
+        "providers.custom_model",
+        Kind::Text,
+        "Model id for the Custom OpenAI-compatible provider",
+    ),
     key(
         "chinese_script",
         Kind::Choice(&["simplified", "traditional_tw", "traditional_hk"]),

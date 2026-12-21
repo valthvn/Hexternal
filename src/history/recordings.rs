@@ -222,6 +222,7 @@ fn describe(error: TranscriptionServiceError) -> String {
         TranscriptionServiceError::Unavailable => "Transcription stopped.".into(),
         TranscriptionServiceError::Cancelled => "Transcription was cancelled.".into(),
         TranscriptionServiceError::Timestamps => "The model cannot give these timings.".into(),
+        TranscriptionServiceError::Cloud(error) => error,
         TranscriptionServiceError::Model(error) | TranscriptionServiceError::Inference(error) => {
             error
         }

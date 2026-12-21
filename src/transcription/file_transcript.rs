@@ -155,12 +155,17 @@ pub fn transcribe_audio_file(
         return Err(FileTranscriptError::Disabled);
     }
     check_extension(source)?;
-    let model = validate(&selection).map_err(model_unavailable)?;
-    if !is_installed(&model, &selection.language) {
-        return Err(model_unavailable(format!(
-            "{} is not installed; choose another model or install it",
-            model.name
-        )));
+    // In provider mode no local model is needed; the provider chooses its own
+    // model and accepts the saved language. Local mode keeps the installed-
+    // model gate.
+    if !crate::cloud::active() {
+        let model = validate(&selection).map_err(model_unavailable)?;
+        if !is_installed(&model, &selection.language) {
+            return Err(model_unavailable(format!(
+                "{} is not installed; choose another model or install it",
+                model.name
+            )));
+        }
     }
     let mut pieces = Pieces::open(source).map_err(|error| file_error(source, error))?;
     // A saved file is read whole once before a model loads, as
@@ -318,6 +323,9 @@ fn service_error(error: TranscriptionServiceError) -> FileTranscriptError {
         }
         TranscriptionServiceError::Timestamps => {
             transcription_failed("The model cannot give these timings")
+        }
+        TranscriptionServiceError::Cloud(message) => {
+            FileTranscriptError::TranscriptionFailed(message)
         }
     }
 }

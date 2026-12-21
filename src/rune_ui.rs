@@ -547,6 +547,8 @@ pub(crate) struct Ui {
     shortcuts: TextEdit,
     /// The panes whose Advanced fold is open.
     advanced: Vec<Pane>,
+    /// General › Cloud transcription's key draft and Custom fields.
+    providers: general::providers::ProviderEditor,
     /// The Labs page shows in place of a pane.
     labs_open: bool,
     /// The Labs store's search, tab, and chip.
@@ -689,6 +691,7 @@ impl Ui {
     fn with(settings: AppSettings, service: Service) -> Self {
         let modes = modes::ModesPane::new(&settings);
         let vocabulary = vocabulary::VocabularyEditor::new(&settings.vocabulary);
+        let providers = general::providers::ProviderEditor::new(&settings.providers);
         let mut meetings = meetings::MeetingsPane::default();
         meetings
             .radar_terms
@@ -718,6 +721,7 @@ impl Ui {
             find: Default::default(),
             shortcuts: Default::default(),
             advanced: Vec::new(),
+            providers,
             labs_open: false,
             lab_store: labs::Store::default(),
             #[cfg(all(target_os = "macos", hex_capture))]
@@ -891,6 +895,7 @@ impl Ui {
             candidate.vocabulary = self.vocabulary.project();
         }
         self.lab_store.project(&mut candidate);
+        self.providers.project(&mut candidate.providers);
         if let Some(terms) = self.meetings.radar_terms.project() {
             candidate.labs.meeting_radar_terms = terms;
         }
@@ -1113,6 +1118,7 @@ impl Ui {
                     .sync(&service.labs.meeting_radar_terms);
             }
             self.settings = service.clone();
+            self.providers.sync(&service.providers);
             self.settings_changed();
         }
         self.settings.source = service.source.clone();
@@ -1370,6 +1376,9 @@ fn poll(ui: &mut Ui, clock: f64, tx: &mut Tx) -> bool {
         tx.wake_after(tick);
     }
     let now = Instant::now();
+    // A scene or another writer may have set Custom's fields directly; keep
+    // the draft fields following the saved ones before saving any draft.
+    ui.providers.sync(&ui.settings.providers);
     let mut changed = ui.save_drafts(now);
     changed |= paste_access::poll(ui);
     // The OpenCode catalog is read only while a pane that uses it shows:

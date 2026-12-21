@@ -250,6 +250,11 @@ pub struct HistoryDraft {
 /// The name of the speech model dictation runs: the one the engine holds,
 /// else the saved one (Apple Speech, which the engine never holds).
 pub fn dictation_model() -> Option<String> {
+    // A cloud dictation's History names the provider and model that actually
+    // transcribed it, not whatever local model happens to be loaded.
+    if let Some(label) = crate::cloud::active_label() {
+        return Some(label);
+    }
     let selection = crate::transcription::engine::TranscriptionEngine::shared()
         .and_then(|engine| engine.held_selection())
         .unwrap_or_else(|| crate::app_settings::transcription_selection().1);

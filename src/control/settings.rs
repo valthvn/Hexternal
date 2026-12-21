@@ -295,6 +295,13 @@ pub fn apply(
             format!("`{name}` can't be set here: {why}"),
         ));
     }
+    // `providers.active local` is a friendly spelling for `none` (the saved
+    // `null`): it selects the local speech model.
+    let raw = if name == "providers.active" && raw.trim().eq_ignore_ascii_case("local") {
+        "none"
+    } else {
+        raw
+    };
     let value = parse(key, raw, shortcuts)?;
     if let Some(patch) = tones::TonePatch::single(name, &value) {
         let mut candidate = settings.clone();

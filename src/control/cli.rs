@@ -140,6 +140,16 @@ pub enum ControlCli {
         #[command(subcommand)]
         command: SettingsCommand,
     },
+    /// Choose a cloud transcription provider, or manage its API key.
+    ///
+    /// `use` switches dictation and file transcription between the local
+    /// speech model and a provider. `key` saves a key in the owner-only
+    /// providers.json; read it from standard input to keep it out of shell
+    /// history.
+    Provider {
+        #[command(subcommand)]
+        command: ProviderCommand,
+    },
     /// List, switch, install, and import transcription models.
     #[command(visible_alias = "models")]
     Model {
@@ -278,6 +288,43 @@ pub enum SettingsCommand {
     Apply {
         /// A JSON file, or `-` for standard input.
         file: std::path::PathBuf,
+        #[command(flatten)]
+        output: Output,
+    },
+}
+
+#[derive(Subcommand, Debug)]
+pub enum ProviderCommand {
+    /// Show the selected provider, each provider's model, and whether a key is
+    /// available. Never prints a key.
+    List {
+        #[command(flatten)]
+        output: Output,
+    },
+    /// Use a cloud provider for dictation and file transcription, or `local`
+    /// for the local speech model.
+    Use {
+        /// A provider id (`openai`, `gemini`, `xai`, `mistral`, `groq`,
+        /// `deepgram`, `assemblyai`, `elevenlabs`, `together`, `openrouter`,
+        /// `custom`) or `local`.
+        provider: String,
+        /// Model id to use with this provider; omit for its recommended model.
+        #[arg(long)]
+        model: Option<String>,
+        #[command(flatten)]
+        output: Output,
+    },
+    /// Save or remove a provider's API key in the owner-only providers.json.
+    ///
+    /// Omit VALUE to read the key from standard input, so it stays out of
+    /// shell history: `printf %s "$OPENAI_API_KEY" | hex provider key openai`.
+    Key {
+        provider: String,
+        /// The key. Omit to read it from standard input.
+        value: Option<String>,
+        /// Remove the saved key instead of saving one.
+        #[arg(long)]
+        remove: bool,
         #[command(flatten)]
         output: Output,
     },
@@ -497,6 +544,7 @@ pub fn run(command: ControlCli, top_level: impl FnOnce() -> clap::Command) -> u8
             send(ControlCommand::Screenshot { pick }, output)
         }
         ControlCli::Settings { command } => settings(command),
+        ControlCli::Provider { command } => provider(command),
         ControlCli::Model { command } => match command {
             ModelCommand::List { output } => send(ControlCommand::ModelList, output),
             ModelCommand::Use {
@@ -1103,6 +1151,256 @@ pub fn settings(command: SettingsCommand) -> u8 {
         }
         SettingsCommand::Apply { file, output } => apply_settings(&file, output),
     }
+}
+
+/// `hex provider`: the cloud provider choice and its private key.
+fn provider(command: ProviderCommand) -> u8 {
+    match command {
+        ProviderCommand::List { output } => provider_list(output),
+        ProviderCommand::Use {
+            provider,
+            model,
+            output,
+        } => provider_use(&provider, model, output),
+        ProviderCommand::Key {
+            provider,
+            value,
+            remove,
+            output,
+        } => provider_key(&provider, value, remove, output),
+    }
+}
+
+fn provider_error(output: Output, code: &str, message: String) -> u8 {
+    print(ControlReply::error(code, message), output)
+}
+
+fn same_provider(value: &str) -> Option<Option<crate::cloud::ProviderId>> {
+    let normalized = value.trim().to_ascii_lowercase().replace(' ', "_");
+    if matches!(
+        normalized.as_str(),
+        "local" | "none" | "off" | "on_device" | "device" | "this_device"
+    ) {
+        return Some(None);
+    }
+    crate::cloud::ProviderId::parse(value).map(Some)
+}
+
+fn provider_use(provider: &str, model: Option<String>, output: Output) -> u8 {
+    let Some(selected) = same_provider(provider) else {
+        let names = crate::cloud::ProviderId::ALL
+            .iter()
+            .map(|provider| provider.as_str())
+            .collect::<Vec<_>>()
+            .join(", ");
+        return provider_error(
+            output,
+            "unknown-provider",
+            format!(
+                "Hexternal doesn't know the provider `{provider}`; choose local or one of: {names}"
+            ),
+        );
+    };
+    let model = model
+        .map(|model| model.trim().to_owned())
+        .filter(|model| !model.is_empty());
+    let base = match crate::app_settings::AppSettings::read() {
+        Ok(settings) => settings,
+        Err(error) => {
+            return provider_error(
+                output,
+                "failed",
+                format!("couldn't read Hexternal's settings: {error:#}"),
+            );
+        }
+    };
+    let mut candidate = base.clone();
+    candidate.providers.active = selected;
+    if let (Some(id), Some(model)) = (selected, &model) {
+        if id == crate::cloud::ProviderId::Custom {
+            candidate.providers.custom_model = Some(model.clone());
+        } else {
+            candidate.providers.models.insert(id, model.clone());
+        }
+    }
+    // `none` is the settings spelling for the local speech model; the
+    // `provider use local` spelling is mapped to it here.
+    let active_value = selected.map_or("none", |id| id.as_str());
+    // A running Hex takes the change over /control, which saves and applies
+    // it in place. With no Hex running the same edit goes to settings.json.
+    let model_reply = match (selected, &model) {
+        (Some(id), Some(model)) if id == crate::cloud::ProviderId::Custom => {
+            set_in_running_hex("providers.custom_model", model)
+        }
+        (Some(_), Some(_)) => {
+            let models =
+                serde_json::to_string(&candidate.providers.models).unwrap_or_else(|_| "{}".into());
+            set_in_running_hex("providers.models", &models)
+        }
+        _ => None,
+    };
+    if let Some(reply) = model_reply
+        && !matches!(&reply, ControlReply::Done { .. })
+    {
+        return print(reply, output);
+    }
+    if let Some(reply) = set_in_running_hex("providers.active", active_value) {
+        return print(reply, output);
+    }
+    if let Err(error) = base.update(&candidate) {
+        return provider_error(
+            output,
+            "failed",
+            format!("Couldn't save the provider choice: {error:#}"),
+        );
+    }
+    let message = match selected {
+        Some(id) => format!(
+            "Using {} with {}",
+            id.info().name,
+            candidate.providers.model_for(id)
+        ),
+        None => "Using the local speech model".to_owned(),
+    };
+    print(ControlReply::done(message), output)
+}
+
+fn provider_key(provider: &str, value: Option<String>, remove: bool, output: Output) -> u8 {
+    let Some(id) = crate::cloud::ProviderId::parse(provider) else {
+        return provider_error(
+            output,
+            "unknown-provider",
+            format!("Hexternal doesn't know the provider `{provider}`"),
+        );
+    };
+    let name = id.info().name;
+    if remove {
+        return match crate::cloud::forget_key(id) {
+            Ok(()) => print(
+                ControlReply::done(format!("Removed the saved {name} API key")),
+                output,
+            ),
+            Err(error) => provider_error(output, "failed", error),
+        };
+    }
+    let key = match value {
+        Some(value) => value,
+        None => match std::io::read_to_string(std::io::stdin()) {
+            Ok(text) => text,
+            Err(error) => {
+                return provider_error(
+                    output,
+                    "failed",
+                    format!("couldn't read the key from standard input: {error}"),
+                );
+            }
+        },
+    };
+    let key = key.trim();
+    if key.is_empty() {
+        return provider_error(
+            output,
+            "invalid-value",
+            format!(
+                "no API key was given; pass it as an argument or pipe it on standard input, e.g. printf %s \"$OPENAI_API_KEY\" | hex provider key {provider}"
+            ),
+        );
+    }
+    match crate::cloud::save_key(id, key) {
+        Ok(()) => print(
+            ControlReply::done(format!(
+                "Saved the {name} API key in providers.json (owner-only). Hexternal reads it on the next transcription."
+            )),
+            output,
+        ),
+        Err(error) => provider_error(output, "failed", error),
+    }
+}
+
+fn provider_list(output: Output) -> u8 {
+    use crate::cloud::{ProviderId, key_status};
+    let settings = match crate::app_settings::AppSettings::read() {
+        Ok(settings) => settings,
+        Err(error) => {
+            return provider_error(
+                output,
+                "failed",
+                format!("couldn't read Hexternal's settings: {error:#}"),
+            );
+        }
+    };
+    let active = settings.providers.active;
+    if output.json {
+        let providers: Vec<serde_json::Value> = ProviderId::ALL
+            .iter()
+            .map(|&id| {
+                let status = key_status(id);
+                let model = settings.providers.model_for(id);
+                serde_json::json!({
+                    "id": id.as_str(),
+                    "name": id.info().name,
+                    "active": active == Some(id),
+                    "model": model,
+                    "defaultModel": id.info().default_model,
+                    "keySaved": status.saved,
+                    "keyEnvironment": status.environment,
+                    "keyRequired": id != ProviderId::Custom,
+                })
+            })
+            .collect();
+        let body = serde_json::json!({
+            "active": active.map(|id| id.as_str()),
+            "local": active.is_none(),
+            "providers": providers,
+        });
+        match serde_json::to_string_pretty(&body) {
+            Ok(text) => {
+                println!("{text}");
+                return 0;
+            }
+            Err(error) => return fail(&error.to_string()),
+        }
+    }
+    println!(
+        "Transcription: {}",
+        match active {
+            None => "local (on this device)".to_owned(),
+            Some(id) => crate::cloud::label_for(id, &settings.providers.model_for(id)),
+        }
+    );
+    println!();
+    println!(
+        "{:<14} {:<26} {:<28} {}",
+        "id", "provider", "model", "API key"
+    );
+    for id in ProviderId::ALL {
+        let status = key_status(id);
+        let key = if id == ProviderId::Custom {
+            if status.present() {
+                "optional (set)"
+            } else {
+                "optional"
+            }
+        } else if status.saved {
+            "saved"
+        } else if status.environment {
+            "from environment"
+        } else {
+            "not set"
+        };
+        let marker = if active == Some(id) { "*" } else { " " };
+        println!(
+            "{marker}{:<13} {:<26} {:<28} {}",
+            id.as_str(),
+            id.info().name,
+            settings.providers.model_for(id),
+            key
+        );
+    }
+    println!();
+    println!("Switch with `hex provider use <id>` or `hex provider use local`.");
+    println!("Save a key with `hex provider key <id>`; Hexternal never prints it back.");
+    0
 }
 
 /// How handing settings to a running Hex went, or why it couldn't wait.

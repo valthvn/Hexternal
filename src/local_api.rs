@@ -33,7 +33,7 @@ pub use developer::accessibility_probe;
 #[cfg_attr(not(target_os = "macos"), allow(unused_imports))]
 pub use discovery::call_developer;
 use discovery::*;
-pub(crate) use discovery::{Discovered, Endpoint, discover, error_code};
+pub(crate) use discovery::{Discovered, Endpoint, discover, error_code, error_detail};
 #[cfg(not(target_os = "macos"))]
 pub use discovery::{ExitWatch, watch_running};
 pub use discovery::{call_control, running_pid};
@@ -1075,7 +1075,10 @@ fn handle_request(request: HttpRequest, context: &HttpContext) -> RequestAction 
                 partial_transcripts: false,
                 service_capture: context.dictations.available(),
                 dictation_partials: context.dictations.partials_available(),
-                streams: context.serves_streams,
+                // `/streams` is a live local decoding path; provider mode has
+                // no live decoder, so it reports and answers streams as
+                // unavailable.
+                streams: context.serves_streams && !crate::cloud::active(),
                 output_processing: context.processing.available(),
                 developer_control: context.developer_control.is_some(),
                 control: context.control.is_some(),
@@ -1158,7 +1161,11 @@ fn transcription_action(
         }
     };
     let model = crate::transcription::models::definition(selection.model);
-    if !crate::transcription::readiness::is_ready(&model, &selection.language) {
+    // A selected provider needs no local model; the service sends the clip to
+    // it instead. The local readiness gate only applies to local transcription.
+    if !crate::cloud::active()
+        && !crate::transcription::readiness::is_ready(&model, &selection.language)
+    {
         return RequestAction::Respond(HttpResponse::code(409, "model-not-ready"));
     }
     let Some(admission) = transcription.admit_audio() else {
@@ -1289,6 +1296,13 @@ fn validate_selection(
     language: String,
 ) -> std::result::Result<crate::transcription::models::TranscriptionSelection, &'static str> {
     let selection = crate::transcription::models::TranscriptionSelection { model, language };
+    // In provider mode the local model only gives the endpoint its shape; the
+    // provider picks its own model and accepts any language the person chose,
+    // even one the saved local model doesn't support. The service refuses an
+    // unknown language through the provider's own error.
+    if crate::cloud::active() {
+        return Ok(selection);
+    }
     crate::transcription::models::validate(&selection).map_err(|_| "unsupported-model")?;
     Ok(selection)
 }

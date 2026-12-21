@@ -301,8 +301,12 @@ impl DictationWorker {
         // Labs › Free memory when idle parks a GGUF model at launch too:
         // the first dictation reloads it, so memory stays free until then.
         // Apple Speech holds no model of Hex's and stays loaded.
-        let parked = crate::labs::unload_idle().is_some()
-            && validate(&selection).is_ok_and(|definition| definition.runtime.is_gguf());
+        // A cloud provider transcribes the finished clip, so provider mode
+        // parks the local model at launch too; no local model is required.
+        let cloud = crate::cloud::active();
+        let parked = cloud
+            || (crate::labs::unload_idle().is_some()
+                && validate(&selection).is_ok_and(|definition| definition.runtime.is_gguf()));
         let engine = if parked {
             TranscriptionEngine::start_parked(selection)
         } else {

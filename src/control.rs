@@ -898,6 +898,22 @@ impl ModelReport {
     /// no preparation.
     pub fn saved(selection: &crate::transcription::models::TranscriptionSelection) -> Self {
         use crate::transcription::{custom_models, models, readiness};
+        // With a cloud provider selected, the model `hex status` reports is
+        // the provider and model that actually transcribe, not a local model
+        // that provider mode never loads.
+        if let (Some(provider), Some(label)) = (
+            crate::cloud::active_provider(),
+            crate::cloud::active_label(),
+        ) {
+            return Self {
+                id: provider.as_str().into(),
+                name: label,
+                language: selection.language.clone(),
+                installed: true,
+                fallback: None,
+                ..Self::default()
+            };
+        }
         let definition = models::definition(selection.model);
         let status = readiness::readiness(&definition, &selection.language);
         Self {

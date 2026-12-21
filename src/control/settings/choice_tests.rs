@@ -154,6 +154,7 @@ fn every_choice_key_matches_its_enum_serde_names() {
                 .collect(),
             "chinese_script" => serde_names(&ChineseScript::ALL),
             "transcription_device" => serde_names(&TranscriptionDevice::ALL),
+            "providers.active" => serde_names(&crate::cloud::ProviderId::ALL),
             "indicator_position" => serde_names(&IndicatorPosition::ALL),
             "updates.channel" => serde_names(&UpdateChannel::ALL),
             #[cfg(hex_capture)]

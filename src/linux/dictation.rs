@@ -169,6 +169,10 @@ pub(crate) fn run(
     // it.
     let transcriber = match transcriber {
         Some(transcriber) => Some(transcriber),
+        // A provider transcribes the finished clip, so a launch with one
+        // selected needs no local model at all. The engine stays parked; if
+        // settings later switch back to Local, `model.want` loads one.
+        None if crate::cloud::active() => None,
         None if crate::labs::unload_idle().is_some() => None,
         None => Some(LocalTranscriber::load(
             &crate::transcription::custom_models::runnable(&settings.transcription),
@@ -540,7 +544,12 @@ pub(crate) fn run(
             });
             if let Some(next) = next_settings.take() {
                 register |= shortcuts(&next) != shortcuts(&settings);
-                model.want(&next.transcription);
+                // Provider mode never loads a local model for a language or
+                // model change; the local model loads again only when the
+                // selection returns to Local.
+                if !crate::cloud::active() {
+                    model.want(&next.transcription);
+                }
                 toggle = next.shortcut_mode == crate::dictation::ShortcutMode::Toggle;
                 paste_with_shift.store(next.paste_with_shift, Ordering::Relaxed);
                 if next.indicator_position != settings.indicator_position {

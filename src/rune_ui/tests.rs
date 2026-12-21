@@ -4708,6 +4708,13 @@ fn goldens() {
             "drop-running",
             // General's Agent setup sheet, an agent in each state.
             "mac-settings-agent-setup",
+            // Settings › General › Cloud transcription: a provider ready, one
+            // missing its key, a Custom endpoint, and the new settings window's
+            // Transcription group.
+            "mac-settings-provider",
+            "mac-settings-provider-no-key",
+            "mac-settings-provider-custom",
+            "mac-settings-rows-provider",
         ] {
             check_golden(scene, dark, PANE_SIZE);
         }

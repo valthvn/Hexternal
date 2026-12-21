@@ -1184,6 +1184,11 @@ pub fn status(selection: &TranscriptionSelection) -> SetupStatus {
 /// holds dictation for setup. Onboarding's completion and every listener's
 /// Enable decide with this one check (`models::is_ready`).
 pub fn model_ready(selection: &TranscriptionSelection) -> bool {
+    // A selected cloud provider transcribes with its own API key, so no local
+    // model download gates setup, onboarding, or Enable.
+    if crate::cloud::active() {
+        return true;
+    }
     let selection = crate::transcription::custom_models::runnable(selection);
     crate::transcription::models::validate(&selection)
         .is_ok_and(|model| crate::transcription::models::is_ready(&model, &selection.language))

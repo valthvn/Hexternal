@@ -381,6 +381,11 @@ pub struct AppSettings {
     pub terminal_paste_hotkey: Option<HotkeyBinding>,
     pub show_dock_icon: bool,
     pub transcription: TranscriptionSelection,
+    /// Cloud transcription: `active: None` keeps Hex's local speech model;
+    /// otherwise the selected provider transcribes dictation and files with
+    /// the API key kept outside `settings.json`.
+    #[serde(default)]
+    pub providers: crate::cloud::ProviderSettings,
     pub chinese_script: ChineseScript,
     #[serde(default = "chinese::default_cjk_spacing")]
     pub cjk_spacing: bool,
@@ -552,6 +557,7 @@ impl Default for AppSettings {
             terminal_paste_hotkey: None,
             show_dock_icon: true,
             transcription: default_transcription(),
+            providers: crate::cloud::ProviderSettings::default(),
             chinese_script: ChineseScript::default(),
             cjk_spacing: chinese::default_cjk_spacing(),
             clean_up_what_i_say: dictation_defaults::default_clean_up_what_i_say(),
@@ -988,6 +994,7 @@ impl AppSettings {
         set_transcription_selection(&crate::transcription::custom_models::runnable(
             &self.transcription,
         ));
+        crate::cloud::apply(&self.providers);
         set_microphone_selection(self.microphone.as_deref());
         #[cfg(target_os = "macos")]
         crate::dictation::config::update_dictation_profiles(

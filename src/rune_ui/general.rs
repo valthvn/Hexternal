@@ -32,6 +32,7 @@ mod model_switch;
 pub(in crate::rune_ui) mod my_languages;
 mod page;
 mod page_v2;
+pub(in crate::rune_ui) mod providers;
 mod shortcuts;
 
 /// Labs › More dictation shortcuts (macOS): General's extra shortcut rows.
@@ -53,7 +54,6 @@ fn basics(ui: &Ui, p: Paint, layer: &mut Vec<El>) -> El {
 /// groups.
 fn basics_rows(ui: &Ui, p: Paint, layer: &mut Vec<El>) -> Vec<CardRow> {
     use super::platform_settings::{SIDES, picked_side, side_binding};
-    let model = transcription_models::definition(ui.settings.transcription.model);
     let mut rows = Vec::<CardRow>::new();
     if ui.records_shortcuts() {
         rows.extend(shortcut_rows(
@@ -104,7 +104,9 @@ fn basics_rows(ui: &Ui, p: Paint, layer: &mut Vec<El>) -> Vec<CardRow> {
         }
         // Labs › Model switch shortcut: one key that swaps dictation to the
         // other speech model and language, and back.
-        if crate::labs::Feature::ModelSwitchShortcut.on(&ui.settings) {
+        if crate::labs::Feature::ModelSwitchShortcut.on(&ui.settings)
+            && ui.settings.providers.active.is_none()
+        {
             rows.extend(model_switch::rows(ui, p, layer));
         }
         // Labs › More dictation shortcuts (macOS): up to four more keys that
@@ -150,89 +152,97 @@ fn basics_rows(ui: &Ui, p: Paint, layer: &mut Vec<El>) -> Vec<CardRow> {
     rows.push(language_row(ui, p, layer).into());
     rows.extend(chinese::rows(ui, p, layer));
     rows.extend(my_languages::rows(ui, p, layer));
-    let picker_button = value_button(
-        p,
-        "transcription-control",
-        tr("Speech model"),
-        model.name.as_ref(),
-        &rune_theme_opencode::icons::CHEVRON_RIGHT,
-        super::picker::open,
-    );
-    // A model whose file is already here is checked, not downloaded: say
-    // that instead of showing a download bar at zero.
-    let checking = ui.view.as_ref().and_then(|view| {
-        (view.transcription.preparing == Some(ui.settings.transcription.model))
-            .then_some(view.transcription.preparation_stage)
-            .flatten()
-    });
-    let checking = match checking {
-        Some(transcription_models::ModelPreparationStage::Verifying) => Some(tr("Verifying model")),
-        Some(transcription_models::ModelPreparationStage::Loading) => Some(tr("Loading model")),
-        _ => None,
-    };
-    let (description, control) = match (missing_model(ui), checking) {
-        (Some(_), Some(label)) => (Some((label.to_string(), p.muted())), picker_button),
-        // Hex can't listen without the selected model: say so, with the
-        // download's progress, or Download and Add model file… when none
-        // runs, as after Continue without a model (#894).
-        (Some(progress), _) => {
-            let description = match (
-                progress.downloading,
-                super::model_import::download_failure(ui),
-            ) {
-                (Some(_), _) => (
-                    tr("Hex can't listen until the speech model has downloaded").to_string(),
-                    p.muted(),
-                ),
-                (None, Some(error)) => {
-                    (tr_fill("No speech model installed: {}", &error), p.danger())
-                }
-                (None, None) => (
-                    tr("No speech model installed. Download one or add a model file.").to_string(),
-                    p.danger(),
-                ),
-            };
-            let controls = row().key("transcription-controls").gap(8.0).center_y();
-            let controls = match progress.downloading {
-                Some(fraction) => controls.child(
-                    rune_kit::Progress::new(Some(fraction))
-                        .show_value()
-                        .build(p.k)
-                        .key("transcription-progress")
-                        .w(120.0),
-                ),
-                None => controls
-                    .child(row_button(
-                        p,
-                        "transcription-download",
-                        tr("Download"),
-                        ButtonKind::Secondary,
-                        |ui: &mut Ui, _| {
-                            let selection = ui.settings.transcription.clone();
-                            ui.send(Request::ChooseModel {
-                                model: selection.model,
-                                language: selection.language,
-                            });
-                        },
-                    ))
-                    .child(super::model_import::use_file_button(ui, p)),
-            };
-            (Some(description), controls.child(picker_button))
-        }
-        (None, _) => (s::transcription_status(ui, p), picker_button),
-    };
-
-    rows.push(
-        icon_described_row(
+    // A cloud provider transcribes the clip: no local model is needed, so the
+    // Speech model row and its download state stay out of the way.
+    if ui.settings.providers.active.is_none() {
+        let model = transcription_models::definition(ui.settings.transcription.model);
+        let picker_button = value_button(
             p,
-            "transcription",
-            &WAVE,
+            "transcription-control",
             tr("Speech model"),
-            description,
-            control,
-        )
-        .into(),
-    );
+            model.name.as_ref(),
+            &rune_theme_opencode::icons::CHEVRON_RIGHT,
+            super::picker::open,
+        );
+        // A model whose file is already here is checked, not downloaded: say
+        // that instead of showing a download bar at zero.
+        let checking = ui.view.as_ref().and_then(|view| {
+            (view.transcription.preparing == Some(ui.settings.transcription.model))
+                .then_some(view.transcription.preparation_stage)
+                .flatten()
+        });
+        let checking = match checking {
+            Some(transcription_models::ModelPreparationStage::Verifying) => {
+                Some(tr("Verifying model"))
+            }
+            Some(transcription_models::ModelPreparationStage::Loading) => Some(tr("Loading model")),
+            _ => None,
+        };
+        let (description, control) = match (missing_model(ui), checking) {
+            (Some(_), Some(label)) => (Some((label.to_string(), p.muted())), picker_button),
+            // Hex can't listen without the selected model: say so, with the
+            // download's progress, or Download and Add model file… when none
+            // runs, as after Continue without a model (#894).
+            (Some(progress), _) => {
+                let description = match (
+                    progress.downloading,
+                    super::model_import::download_failure(ui),
+                ) {
+                    (Some(_), _) => (
+                        tr("Hex can't listen until the speech model has downloaded").to_string(),
+                        p.muted(),
+                    ),
+                    (None, Some(error)) => {
+                        (tr_fill("No speech model installed: {}", &error), p.danger())
+                    }
+                    (None, None) => (
+                        tr("No speech model installed. Download one or add a model file.")
+                            .to_string(),
+                        p.danger(),
+                    ),
+                };
+                let controls = row().key("transcription-controls").gap(8.0).center_y();
+                let controls = match progress.downloading {
+                    Some(fraction) => controls.child(
+                        rune_kit::Progress::new(Some(fraction))
+                            .show_value()
+                            .build(p.k)
+                            .key("transcription-progress")
+                            .w(120.0),
+                    ),
+                    None => controls
+                        .child(row_button(
+                            p,
+                            "transcription-download",
+                            tr("Download"),
+                            ButtonKind::Secondary,
+                            |ui: &mut Ui, _| {
+                                let selection = ui.settings.transcription.clone();
+                                ui.send(Request::ChooseModel {
+                                    model: selection.model,
+                                    language: selection.language,
+                                });
+                            },
+                        ))
+                        .child(super::model_import::use_file_button(ui, p)),
+                };
+                (Some(description), controls.child(picker_button))
+            }
+            (None, _) => (s::transcription_status(ui, p), picker_button),
+        };
+
+        rows.push(
+            icon_described_row(
+                p,
+                "transcription",
+                &WAVE,
+                tr("Speech model"),
+                description,
+                control,
+            )
+            .into(),
+        );
+    }
     rows
 }
 
@@ -832,7 +842,7 @@ fn dictation(ui: &Ui, p: Paint, layer: &mut Vec<El>) -> Vec<CardRow> {
     }
     // macOS runs its models on Metal or Apple's speech engine.
     #[cfg(any(target_os = "linux", target_os = "windows"))]
-    if ui.platform.caps.os != super::platform::Os::Macos {
+    if ui.platform.caps.os != super::platform::Os::Macos && ui.settings.providers.active.is_none() {
         rows.push(speech_engine_row(ui, p, layer));
     }
     if v2 {

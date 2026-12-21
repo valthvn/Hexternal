@@ -504,6 +504,31 @@ pub(super) const SCENES: &[Scene] = &[
     }),
     // Labs › New settings window: the same settings grouped by job.
     ("mac-settings-rows", settings_window),
+    // Settings › General › Cloud transcription: a provider with its key ready,
+    // one still missing a key, a Custom endpoint, and the new settings window
+    // grouping the rows under Transcription.
+    ("mac-settings-provider", |ui| {
+        *ui = mac_fixture();
+        ui.settings.providers.active = Some(crate::cloud::ProviderId::OpenAi);
+        ui.providers.fixture_key(crate::cloud::ProviderId::OpenAi);
+    }),
+    ("mac-settings-provider-no-key", |ui| {
+        *ui = mac_fixture();
+        ui.settings.providers.active = Some(crate::cloud::ProviderId::Gemini);
+    }),
+    ("mac-settings-provider-custom", |ui| {
+        *ui = mac_fixture();
+        let providers = &mut ui.settings.providers;
+        providers.active = Some(crate::cloud::ProviderId::Custom);
+        providers.custom_base_url = Some("https://api.example.com/v1".into());
+        providers.custom_model = Some("whisper-1".into());
+        ui.providers.sync(&ui.settings.providers);
+    }),
+    ("mac-settings-rows-provider", |ui| {
+        settings_window(ui);
+        ui.settings.providers.active = Some(crate::cloud::ProviderId::Groq);
+        ui.providers.fixture_key(crate::cloud::ProviderId::Groq);
+    }),
     ("mac-shortcuts", |ui| lab_fixtures::shortcuts(ui, "")),
     ("mac-shortcuts-filtered", |ui| {
         lab_fixtures::shortcuts(ui, "Esc")

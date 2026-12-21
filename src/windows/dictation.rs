@@ -249,7 +249,7 @@ pub fn run(
 ) -> Result<()> {
     // Labs › Free memory when idle: a launch stays parked until the first
     // dictation, as after an idle unload.
-    let transcriber = if crate::labs::unload_idle().is_some() {
+    let transcriber = if crate::cloud::active() || crate::labs::unload_idle().is_some() {
         None
     } else {
         Some(LocalTranscriber::load(selection)?)
@@ -484,7 +484,11 @@ pub fn run(
                 };
                 emit_current_state(&mut events, phase.is_recording(), pending, &device_label)?;
             }
-            model.want(&next.transcription);
+            // A provider needs no local model; switching back to Local below
+            // loads the selection through the same path.
+            if !crate::cloud::active() {
+                model.want(&next.transcription);
+            }
         }
         // A GPU without room for two copies: the engine swaps in place.
         if phase.is_idle() && !service.is_active() && pending == 0 {

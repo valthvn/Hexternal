@@ -61,6 +61,10 @@ const GROUPS: &[(&str, &[&str])] = &[
             "transcription",
             "speech-engine",
             "input-source",
+            "transcription-provider",
+            "transcription-provider-base-url",
+            "transcription-provider-model",
+            "transcription-provider-key",
         ],
     ),
     (
@@ -156,6 +160,7 @@ pub(in crate::rune_ui) fn pane(ui: &Ui, p: Paint, layer: &mut Vec<El>) -> El {
         content = content.child(s::desktop_commands(ui, p));
     }
     let mut all: Vec<CardRow> = basics_rows(ui, p, layer);
+    all.extend(super::providers::rows(ui, p, layer));
     all.extend(audio(ui, p, layer));
     all.extend(dictation(ui, p, layer));
     all.extend(pasting(ui, p));

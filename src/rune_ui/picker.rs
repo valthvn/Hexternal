@@ -186,10 +186,14 @@ pub(super) fn language_choices(ui: &Ui) -> Vec<&'static str> {
         .iter()
         .map(|(code, _)| *code)
         .collect();
-    let model = transcription_models::definition(ui.settings.transcription.model);
-    for code in model.language_choices() {
-        if !codes.contains(&code) {
-            codes.push(code);
+    // A cloud provider accepts every language Hex knows; the local model's
+    // extra imported languages only apply while the local model runs.
+    if ui.settings.providers.active.is_none() {
+        let model = transcription_models::definition(ui.settings.transcription.model);
+        for code in model.language_choices() {
+            if !codes.contains(&code) {
+                codes.push(code);
+            }
         }
     }
     for active in [ui.settings.transcription.language.as_str(), language(ui)] {
@@ -463,10 +467,16 @@ pub(super) fn choose(ui: &mut Ui, model: &ModelDefinition) {
 pub(super) fn choose_language(ui: &mut Ui, language: &str) {
     ui.open = None;
     ui.picker.fallback = None;
-    let current = &ui.settings.transcription;
-    if current.language == language {
+    if ui.settings.transcription.language == language {
         return;
     }
+    // A cloud provider sends the chosen language in its request: save it
+    // without checking or opening the local model picker.
+    if ui.settings.providers.active.is_some() {
+        ui.update(|settings| settings.transcription.language = language.to_owned());
+        return;
+    }
+    let current = &ui.settings.transcription;
     let current_model = transcription_models::definition(current.model);
     if current_model.supports_language(language) {
         ui.send(Request::ChooseModel {
@@ -494,6 +504,9 @@ pub(super) fn choose_language(ui: &mut Ui, language: &str) {
 
 /// The fallback's note, once the service saved the model it was chosen for.
 pub(super) fn fallback_note(ui: &Ui) -> Option<String> {
+    if ui.settings.providers.active.is_some() {
+        return None;
+    }
     let fallback = ui.picker.fallback.as_ref()?;
     let selection = &ui.settings.transcription;
     (selection.model == fallback.model && selection.language != fallback.from).then(|| {

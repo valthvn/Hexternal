@@ -174,6 +174,9 @@ fn create(
     mut body: Vec<u8>,
     context: &HttpContext,
 ) -> HttpResponse {
+    if crate::cloud::active() {
+        return HttpResponse::code(503, "streams-unavailable");
+    }
     if let Err(error) = read_body_bounded(
         connection,
         content_length,

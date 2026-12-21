@@ -18,6 +18,12 @@ pub(in crate::rune_ui) fn pane(ui: &Ui, p: Paint, layer: &mut Vec<El>) -> El {
     }
     content = content
         .child(basics(ui, p, layer))
+        .child(section(
+            p,
+            "cloud-transcription",
+            tr("Cloud transcription"),
+            super::providers::rows(ui, p, layer),
+        ))
         .child(crate::rune_ui::agent_card::section(ui, p));
     for (key, title, rows) in [
         ("audio", tr("Audio"), audio(ui, p, layer)),

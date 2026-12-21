@@ -42,6 +42,7 @@ mod caps_lock_dictation;
 mod capture_host;
 #[cfg(hex_capture)]
 mod capture_zip;
+mod cloud;
 #[cfg(target_os = "macos")]
 mod codesign;
 mod continuation;

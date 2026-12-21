@@ -457,6 +457,18 @@ pub(crate) fn error_code(status: u16, body: &[u8]) -> String {
         .unwrap_or_else(|| format!("http-{status}"))
 }
 
+/// The provider's own explanation when Hex's local API put one in an error
+/// body (`provider-failed`); `None` for every other error shape.
+pub(crate) fn error_detail(body: &[u8]) -> Option<String> {
+    let value = serde_json::from_slice::<serde_json::Value>(body).ok()?;
+    value
+        .get("error")
+        .and_then(|error| error.as_str())
+        .map(str::trim)
+        .filter(|error| !error.is_empty())
+        .map(str::to_owned)
+}
+
 pub(super) fn generate_token() -> Result<String> {
     let mut random = [0_u8; 32];
     getrandom::fill(&mut random).map_err(|error| eyre!("could not generate API token: {error}"))?;

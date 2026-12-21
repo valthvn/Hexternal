@@ -111,6 +111,9 @@ pub enum TranscriptionServiceError {
     Inference(String),
     /// The model cannot produce the asked-for timings natively.
     Timestamps,
+    /// A cloud provider refused the request or could not be reached. The
+    /// message is already in a person's words and carries no API key.
+    Cloud(String),
 }
 
 enum Command {
@@ -382,6 +385,10 @@ fn prepare(
     selection: &TranscriptionSelection,
     canceled: &Arc<AtomicBool>,
 ) -> std::result::Result<(), TranscriptionServiceError> {
+    // A provider needs no local model prepared: its key is read per request.
+    if crate::cloud::active() {
+        return Ok(());
+    }
     if let Some(engine) = crate::transcription::engine::TranscriptionEngine::shared()
         && engine.holds(selection)
     {
@@ -501,6 +508,9 @@ fn transcribe(
     timings: TimestampLevel,
 ) -> std::result::Result<Transcript, TranscriptionServiceError> {
     check_canceled(canceled)?;
+    if crate::cloud::active() {
+        return transcribe_cloud(selection, &clip.samples, canceled, timings);
+    }
     let mut samples = clip.samples;
     if heard_nothing(selection, &samples, timings) {
         return Ok(Transcript::default());
@@ -533,6 +543,25 @@ fn transcribe(
     let transcript = transcript?;
     check_canceled(canceled)?;
     Ok(transcript)
+}
+
+/// Transcribes one clip through the active cloud provider. The provider
+/// chooses its own model; `selection` supplies only the language hint (the
+/// query's `language`, or the saved one). Timings are answered only at the
+/// level the provider natively returned.
+fn transcribe_cloud(
+    selection: &TranscriptionSelection,
+    samples: &[f32],
+    canceled: &Arc<AtomicBool>,
+    timings: TimestampLevel,
+) -> std::result::Result<Transcript, TranscriptionServiceError> {
+    let result = crate::cloud::transcribe(samples, &selection.language)
+        .map_err(TranscriptionServiceError::Cloud)?;
+    check_canceled(canceled)?;
+    if !result.has_timings_for(timings) {
+        return Err(TranscriptionServiceError::Timestamps);
+    }
+    Ok(result.transcript())
 }
 
 /// Whether a GGUF clip holds only silence, as a long GGUF clip's silent

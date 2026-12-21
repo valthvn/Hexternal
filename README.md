@@ -1,4 +1,21 @@
-# Hex
+# Hexternal
+
+**Hexternal** is a fork of [Hex](https://github.com/anomalyco/hex) (MIT) that
+keeps Hex's local, on-device speech models and adds a second way to
+transcribe: bring your own API key for OpenAI, Google Gemini, xAI Grok,
+Mistral, Groq, Deepgram, AssemblyAI, ElevenLabs, Together AI, OpenRouter, or
+any OpenAI-compatible endpoint.
+
+Pick **On this device** in Settings and Hexternal behaves like Hex, with no
+audio leaving your machine. Pick a provider and only the clip you just
+dictated goes to that provider with your key; the transcript comes back
+through the same Output steps, paste, and History as a local dictation.
+Switching back to the local model is one click (or `hex provider use local`).
+
+See [docs/hexternal.md](docs/hexternal.md) for setup, provider details, API
+keys, privacy, and what stays local in the first release. The sections below
+document Hex's features; the binary, application id, and existing local-mode
+copy remain `hex`/`Hex` so upgrades and upstream changes stay compatible.
 
 <a href="https://opencode.ai"><picture><source media="(prefers-color-scheme: dark)" srcset="https://opencode.ai/brand/badges/opencode-built-with-g-dark-20.svg"><img alt="Built with OpenCode" src="https://opencode.ai/brand/badges/opencode-built-with-g-light-20.svg" height="20" /></picture></a>
 
@@ -11,6 +28,24 @@ it pastes.
 - Hex transcribes on your device and pastes into whatever app you're in
 - the first run downloads a speech model; after that nothing leaves your machine
 - experimental features live in Labs, at the bottom of the sidebar
+
+## Hybrid transcription (Hexternal)
+
+- **local, as before**: keep the speech model on your computer; nothing is
+  uploaded
+- **or a provider**: open **Settings › General › Cloud transcription**, choose
+  a provider, paste your API key, and pick a model. The key is stored in
+  `providers.json` (owner-only, never in `settings.json`) or supplied by the
+  provider's environment variable
+- the existing speech-model picker still chooses the local model; choosing a
+  provider means none has to be installed or downloaded
+- **from the command line**: `hex provider list`, `hex provider use openai`,
+  `printf %s "$OPENAI_API_KEY" | hex provider key openai`; `hex transcribe`
+  and `hex dictation` use the selected provider too
+- **scoped**: dictation, `hex transcribe`, the local API's `/transcriptions`
+  and History re-transcription use the provider. Live streaming (`/streams`),
+  live text, Meetings, and Annotate word chunks stay on the local model in
+  this release. See [docs/hexternal.md](docs/hexternal.md#what-uses-the-provider-and-what-stays-local)
 
 ## What it does
 

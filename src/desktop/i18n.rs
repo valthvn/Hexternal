@@ -62,6 +62,7 @@ mod only_my_languages;
 mod paste_dictation_audio;
 mod paste_inspector;
 mod portuguese;
+mod providers;
 mod recording_editor;
 mod rise_and_fall;
 mod routing;
@@ -406,6 +407,7 @@ pub(super) fn all_translations() -> impl Iterator<Item = &'static (&'static str,
         sound_alike_vocabulary::TRANSLATIONS,
         only_my_languages::TRANSLATIONS,
         settings_rows::TRANSLATIONS,
+        providers::TRANSLATIONS,
         shortcut_picks_mode::TRANSLATIONS,
         shortcut_screens::TRANSLATIONS,
         shortcuts::TRANSLATIONS,
@@ -730,6 +732,7 @@ mod tests {
         include_str!("../rune_ui/general/extra_shortcuts.rs"),
         include_str!("../rune_ui/general/page.rs"),
         include_str!("../rune_ui/general/page_v2.rs"),
+        include_str!("../rune_ui/general/providers.rs"),
         include_str!("../rune_ui/find_popover.rs"),
         include_str!("../rune_ui/find_popover/catalog.rs"),
         include_str!("../rune_ui/find_popover/rank.rs"),

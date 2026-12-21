@@ -5,6 +5,7 @@
 use super::*;
 use crate::app_settings::{MeetingSummaries, RecordingAudioBehavior};
 use crate::calendar::CalendarAccess;
+use crate::cloud::ProviderId;
 use crate::labs::Feature;
 
 /// A feature that is off: its rows still show up, say so, and lead to its
@@ -222,7 +223,7 @@ fn general(ui: &Ui, c: &mut Catalog) {
             .about(tr("Dictates like the shortcut above"))
             .keywords("hotkey keybind another extra");
         }
-        if Feature::ModelSwitchShortcut.on(&ui.settings) {
+        if Feature::ModelSwitchShortcut.on(&ui.settings) && ui.settings.providers.active.is_none() {
             c.add(
                 g,
                 "model-switch-shortcut",
@@ -278,8 +279,44 @@ fn general(ui: &Ui, c: &mut Catalog) {
             .about(tr("Auto only picks from these"))
             .keywords("auto detect spoken languages limit");
     }
-    c.add(g, "transcription", None, tr_both("Speech model"))
-        .keywords("model whisper parakeet transcription engine download");
+    // Classic General puts the provider rows under their own card; Labs › New
+    // settings window groups them under Transcription.
+    let cloud = Some(if general::rows_v2(ui) {
+        tr("Transcription")
+    } else {
+        tr("Cloud transcription")
+    });
+    c.add(
+        g,
+        "transcription-provider",
+        cloud,
+        tr_both("Transcription provider"),
+    )
+    .keywords("cloud provider api key local speech model openai gemini grok mistral groq deepgram assemblyai elevenlabs together openrouter custom openai compatible");
+    if let Some(provider) = ui.settings.providers.active {
+        if provider == ProviderId::Custom {
+            c.add(
+                g,
+                "transcription-provider-base-url",
+                cloud,
+                tr_both("Base URL"),
+            )
+            .about(tr("Up to /v1; Hex appends /audio/transcriptions"))
+            .keywords("custom endpoint url openai compatible server");
+            c.add(g, "transcription-provider-model", cloud, tr_both("Model"))
+                .about(tr("The model id the endpoint expects"))
+                .keywords("model id custom whisper");
+        } else {
+            c.add(g, "transcription-provider-model", cloud, tr_both("Model"))
+                .keywords("model whisper transcribe stt");
+        }
+        c.add(g, "transcription-provider-key", cloud, tr_both("API key"))
+            .keywords("api key token secret credentials environment providers");
+    }
+    if ui.settings.providers.active.is_none() {
+        c.add(g, "transcription", None, tr_both("Speech model"))
+            .keywords("model whisper parakeet transcription engine download");
+    }
     c.add(
         g,
         crate::rune_ui::agent_card::Prompt::ALL[0].key(),
@@ -359,7 +396,7 @@ fn general(ui: &Ui, c: &mut Catalog) {
             .keywords("fix spelling vocabulary auto learn");
     }
     #[cfg(any(target_os = "windows", target_os = "linux"))]
-    if caps.os != platform::Os::Macos {
+    if caps.os != platform::Os::Macos && ui.settings.providers.active.is_none() {
         c.add(g, "speech-engine", dictation, tr_both("Speech engine"))
             .keywords("gpu cpu vulkan cuda acceleration backend");
     }

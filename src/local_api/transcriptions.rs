@@ -132,5 +132,12 @@ pub(super) fn transcription_error(
         crate::transcription::service::TranscriptionServiceError::Timestamps => {
             HttpResponse::code(422, "unsupported-timestamps")
         }
+        crate::transcription::service::TranscriptionServiceError::Cloud(error) => {
+            tracing::warn!(%error, "cloud transcription failed");
+            HttpResponse::json(
+                502,
+                &serde_json::json!({ "code": "provider-failed", "error": error }),
+            )
+        }
     }
 }

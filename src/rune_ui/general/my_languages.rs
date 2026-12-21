@@ -22,7 +22,12 @@ const MENU: Menu = Menu::Pick(KEY);
 /// How the selected model's Auto can be limited, while the row shows.
 fn kind(ui: &Ui) -> Option<AutoLanguages> {
     let selection = &ui.settings.transcription;
-    if !Feature::OnlyMyLanguages.on(&ui.settings) || selection.language != AUTO_LANGUAGE {
+    // The list limits a local model's Auto; a cloud provider takes the
+    // chosen language itself.
+    if !Feature::OnlyMyLanguages.on(&ui.settings)
+        || selection.language != AUTO_LANGUAGE
+        || ui.settings.providers.active.is_some()
+    {
         return None;
     }
     Some(transcription_models::definition(selection.model).auto_languages())

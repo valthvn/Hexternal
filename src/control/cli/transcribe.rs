@@ -61,6 +61,11 @@ fn transcribe(
             );
         }
     };
+    // `AppSettings::read` doesn't publish runtime values; this command needs
+    // the provider selection to decide whether its clip goes to the cloud or
+    // to a local model. The embedded child publishes them itself when it
+    // starts; the running Hex already has.
+    crate::cloud::apply(&settings.providers);
     let (mut pieces, selection) = match prepare_job(&settings, file, model, language) {
         Ok(job) => job,
         Err(reply) => return reply,
@@ -84,6 +89,17 @@ fn prepare_job(
 ) -> std::result::Result<(Pieces, TranscriptionSelection), ControlReply> {
     let mut pieces = Pieces::open(file).map_err(|error| refused(file, error))?;
     pieces.validate().map_err(|error| refused(file, error))?;
+    if crate::cloud::active() {
+        // A provider transcribes through the local API too, but it chooses its
+        // own model and accepts every language: only the language hint (the
+        // flag or the saved one) matters. The local model in the request is
+        // the saved one so the endpoint accepts the selection shape.
+        let selection = TranscriptionSelection {
+            model: settings.transcription.model,
+            language: language.unwrap_or_else(|| settings.transcription.language.clone()),
+        };
+        return Ok((pieces, selection));
+    }
     let model = model.unwrap_or_else(|| settings.transcription.model.as_str().to_owned());
     let selection = model_selection(settings, &model, language.as_deref())?;
     Ok((pieces, selection))
@@ -191,6 +207,11 @@ fn run_pieces(
                 },
                 Ok((status, body)) => {
                     let code = crate::local_api::error_code(status, &body);
+                    if code == "provider-failed" {
+                        let detail = crate::local_api::error_detail(&body)
+                            .unwrap_or_else(|| "The cloud provider couldn't transcribe it.".into());
+                        return ControlReply::error("failed", detail);
+                    }
                     if code == "model-not-ready"
                         && !prepared
                         && !model.starts_with("custom-")

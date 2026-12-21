@@ -666,6 +666,9 @@ impl TranscriptionEngine {
     /// parked). Sends zero commands until a long dictation crosses a natural
     /// pause, so short dictations take the single-clip path untouched.
     pub fn begin_pause_chunks(&self) -> Option<PauseChunks> {
+        if crate::cloud::active() {
+            return None;
+        }
         let selection = self.held_selection()?;
         let id = self.next_stream.fetch_add(1, Ordering::Relaxed) + 1;
         Some(PauseChunks::new(
@@ -704,6 +707,11 @@ impl TranscriptionEngine {
 
     /// Whether the loaded model (or parked model) can stream on its device.
     pub(crate) fn streams(&self) -> bool {
+        // A provider takes one finished clip; there is no live decoder to
+        // feed while the shortcut is held.
+        if crate::cloud::active() {
+            return false;
+        }
         self.held
             .lock()
             .unwrap_or_else(|error| error.into_inner())
@@ -757,6 +765,15 @@ impl TranscriptionEngine {
         clip: Vec<f32>,
         offline: Offline,
     ) -> Result<PendingTranscript> {
+        // A cloud provider transcribes the finished clip itself: no local
+        // model is loaded, no stream is used, and no pause chunk is decoded.
+        // This is the one finish every dictation path (Linux, Windows, macOS,
+        // and `/dictations`) goes through, so the provider branch lives here
+        // ahead of the worker. With no provider selected `active()` is false
+        // and the local path below is unchanged.
+        if crate::cloud::active() {
+            return self.finish_cloud(clip);
+        }
         let (stream, stream_cancel, punctuates_downstream) = match stream {
             Some(mut stream) => {
                 stream.finished = true;
@@ -783,6 +800,54 @@ impl TranscriptionEngine {
                 job,
                 punctuates_downstream,
             }
+        })
+    }
+
+    /// Finishes a clip through the selected cloud provider without touching
+    /// the local model or the engine worker. The HTTP call runs on its own
+    /// thread; [`PendingTranscript`] gives it the same wait, deadline, and
+    /// error surface as a local finish.
+    fn finish_cloud(&self, clip: Vec<f32>) -> Result<PendingTranscript> {
+        let (reply, receiver) = mpsc::channel();
+        let cancel = CancelToken::new();
+        let job = self.deadlines.job_for(clip.len());
+        let dictating = self.dictating.clone();
+        let language = crate::app_settings::transcription_selection().1.language;
+        let started = Instant::now();
+        let spawned = thread::Builder::new()
+            .name("hex-cloud-transcription".into())
+            .spawn(move || {
+                dictating.store(true, Ordering::Release);
+                // Starting the job's deadline now, as the local worker's
+                // `Job::start` does.
+                let _ = reply.send(Reply::Started);
+                let result = crate::cloud::transcribe(&clip, &language)
+                    .map(|cloud| {
+                        let heard = cloud.heard();
+                        Transcribed {
+                            model: None,
+                            text: heard.text.trim().to_owned(),
+                            language: heard.language,
+                            ocr_prompt: None,
+                            source: Source::Offline,
+                            finish_ms: started.elapsed().as_millis() as u64,
+                        }
+                    })
+                    .map_err(|error| error.to_string());
+                let _ = reply.send(Reply::Done(result));
+                dictating.store(false, Ordering::Release);
+            });
+        if let Err(error) = spawned {
+            return Err(eyre!("could not start cloud transcription: {error}"));
+        }
+        Ok(PendingTranscript {
+            reply: receiver,
+            cancel,
+            stream_cancel: None,
+            chunk_cancel: None,
+            stalled: self.stalled.clone(),
+            job,
+            stream_finish: self.deadlines.stream_finish,
         })
     }
 
@@ -953,6 +1018,12 @@ impl TranscriptionEngine {
     pub(crate) fn held_selection(
         &self,
     ) -> Option<crate::transcription::models::TranscriptionSelection> {
+        // In provider mode the local model's selection says nothing about
+        // what transcribes: callers fall back to the saved language, and
+        // origin labels come from the provider.
+        if crate::cloud::active() {
+            return None;
+        }
         self.held
             .lock()
             .unwrap_or_else(|error| error.into_inner())
@@ -973,6 +1044,9 @@ impl TranscriptionEngine {
     /// not on the device it loaded on (a CPU, or a GPU whose stream probe
     /// failed). `None` when a stream can open.
     pub(crate) fn stream_refusal(&self) -> Option<&'static str> {
+        if crate::cloud::active() {
+            return Some("cloud transcription transcribes the finished clip");
+        }
         self.held
             .lock()
             .unwrap_or_else(|error| error.into_inner())
