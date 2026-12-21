@@ -17,6 +17,16 @@ keys, privacy, and what stays local in the first release. The sections below
 document Hex's features; the binary, application id, and existing local-mode
 copy remain `hex`/`Hex` so upgrades and upstream changes stay compatible.
 
+## Preview builds
+
+Every push to `dev` runs the [Preview build](.github/workflows/preview.yml)
+workflow, which compiles Linux x64/ARM64, Windows x64/ARM64, and macOS arm64
+and replaces the assets of the single
+[`preview` pre-release](https://github.com/valthvn/Hexternal/releases/tag/preview)
+with the newest unsigned build. The workflow also has a manual
+`workflow_dispatch` trigger; its `publish` job only runs when every platform
+built. The same workflow is documented in [docs/hexternal.md](docs/hexternal.md#preview-builds).
+
 <a href="https://opencode.ai"><picture><source media="(prefers-color-scheme: dark)" srcset="https://opencode.ai/brand/badges/opencode-built-with-g-dark-20.svg"><img alt="Built with OpenCode" src="https://opencode.ai/brand/badges/opencode-built-with-g-light-20.svg" height="20" /></picture></a>
 
 Hex is local voice dictation for Mac, Windows and Linux. Hold a key, speak, and

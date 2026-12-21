@@ -273,6 +273,28 @@ entry point (`fmt`, code-shape, clippy, nextest). Building the native
 `transcribe.cpp` dependency needs its usual toolchain (CMake, Vulkan headers,
 and OpenBLAS on Linux); see `docs/linux.md` and Hex's `AGENTS.md`.
 
+## Preview builds
+
+The [Preview build workflow](../.github/workflows/preview.yml) runs on every
+push to `dev` and on manual dispatch. It builds:
+
+- Linux x86_64 and ARM64 bare executables, `.deb`, and `.rpm` via
+  `build-desktop.yml` (the Debian 12 build image);
+- Windows x86_64 and ARM64 bare executables and installers via
+  `build-desktop.yml` + `windows-installers.yml`, including the silent
+  install/reinstall/uninstall checks;
+- macOS arm64 as **Hex Test.app** in a DMG on a GitHub-hosted macOS 26 runner.
+
+Only when every platform succeeds does the `publish` job update the one
+rolling pre-release at tag
+[`preview`](https://github.com/valthvn/Hexternal/releases/tag/preview): it
+replaces all assets with stable names (`hexternal-linux-x64`,
+`hexternal-windows-x64-setup.exe`, `hexternal-macos-arm64.dmg`, …), refreshes
+`SHA256SUMS`, updates the notes with the commit and workflow run, and moves
+the `preview` tag to the new commit. A failing platform leaves the previous
+preview untouched. The builds are unsigned, never self-update, and macOS uses
+the `anomaly.hex.test` identity so it installs beside an installed Hex.
+
 ## Limitations in this release
 
 - `/streams`, live text, Meetings, and Annotate word chunks stay local.

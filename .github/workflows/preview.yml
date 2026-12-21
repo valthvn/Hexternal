@@ -1,0 +1,251 @@
+name: Preview build
+
+# Hexternal's rolling preview: build the fork for Linux x64/ARM64, Windows
+# x64/ARM64 (bare executables + installers) and macOS arm64 on every push to
+# dev, then create or update the single `preview` pre-release with the fresh
+# assets.
+#
+# The builds are unsigned preview artifacts: they never update themselves
+# (HEX_TEST_BUILD for macOS/Windows, empty channel for Linux), and macOS ships
+# as the separate "Hex Test.app" so it installs beside an installed Hex.
+#
+# The heavy lifting reuses the repository's own build workflows, so the
+# Linux image, Windows setup, packaging and smoke checks stay in one place:
+#   .github/workflows/build-desktop.yml     Linux/Windows executables + packages
+#   .github/workflows/windows-installers.yml  Windows installers + silent tests
+#   macOS is built inline below with scripts/build-app.sh (as Test builds do)
+#
+# The `preview` tag is moved to the new commit and its assets are replaced.
+# Only a green run publishes: if any platform fails, the previous preview
+# stays available.
+on:
+  push:
+    branches: [dev]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+# A rolling preview only needs the newest build; a newer push cancels an
+# older in-progress run so two publishes never race on the same release.
+concurrency:
+  group: hexternal-preview
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  PREVIEW_TAG: preview
+  PREVIEW_TITLE: Hexternal Preview (rolling)
+
+jobs:
+  resolve:
+    name: Resolve the commit
+    runs-on: ubuntu-24.04
+    outputs:
+      sha: ${{ steps.resolve.outputs.sha }}
+      short: ${{ steps.resolve.outputs.short }}
+      version: ${{ steps.resolve.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: resolve
+        run: |
+          {
+            echo "sha=$(git rev-parse HEAD)"
+            echo "short=$(git rev-parse --short=7 HEAD)"
+            echo "version=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "hex") | .version')"
+          } >> "$GITHUB_OUTPUT"
+
+  # Linux x64/ARM64 bare executables + .deb/.rpm, Windows x64/ARM64 bare
+  # executables (hex.exe + hex.com). Repository code only; no secrets.
+  desktop:
+    name: Desktop builds
+    needs: resolve
+    uses: ./.github/workflows/build-desktop.yml
+    with:
+      sha: ${{ needs.resolve.outputs.sha }}
+      version: ${{ needs.resolve.outputs.version }}
+      test-build: true
+      artifact-prefix: hexternal-${{ needs.resolve.outputs.short }}
+      retention-days: 3
+
+  # Windows x64/ARM64 installers built around the executables above, then
+  # installed/reinstalled/uninstalled silently on native runners.
+  installers:
+    name: Windows installers
+    needs: [resolve, desktop]
+    uses: ./.github/workflows/windows-installers.yml
+    with:
+      sha: ${{ needs.resolve.outputs.sha }}
+      version: ${{ needs.resolve.outputs.version }}
+      pattern: hexternal-${{ needs.resolve.outputs.short }}-windows-*
+      digests: hexternal-${{ needs.resolve.outputs.short }}-windows-x86_64=${{ needs.desktop.outputs.windows-x64-digest }} hexternal-${{ needs.resolve.outputs.short }}-windows-aarch64=${{ needs.desktop.outputs.windows-arm64-digest }}
+      artifact-name: hexternal-${{ needs.resolve.outputs.short }}-windows-installers
+      retention-days: 3
+
+  # macOS arm64: the same Hex Test.app DMG that Test builds produce, built on
+  # a GitHub-hosted macOS 26 runner with the Metal toolchain.
+  macos:
+    name: macOS arm64
+    needs: resolve
+    runs-on: macos-26
+    timeout-minutes: 90
+    env:
+      HEX_TEST_BUILD: "1"
+      HEX_VERSION: ${{ needs.resolve.outputs.version }}
+      DMG: hexternal-${{ needs.resolve.outputs.short }}-macos-arm64.dmg
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.resolve.outputs.sha }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          key: preview-macos
+          cache-on-failure: true
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6
+      - name: Install the Metal toolchain
+        run: xcrun --sdk macosx metal --version || xcodebuild -downloadComponent MetalToolchain
+      - name: Build Hex Test.app
+        run: |
+          scripts/setup.sh
+          bundle=$(scripts/build-app.sh)
+          "$bundle/Contents/MacOS/hex" --version
+          scripts/smoke-macos-app.sh "$bundle"
+          mkdir -p dist/staging
+          /usr/bin/ditto "$bundle" "dist/staging/$(basename "$bundle")"
+          ln -s /Applications dist/staging/Applications
+          # hdiutil intermittently fails (Resource busy) on hosted runners.
+          for attempt in 1 2 3 4 5; do
+            hdiutil create -fs APFS -format ULFO -volname "Hex Test" -srcfolder dist/staging "dist/$DMG" && break
+            [ "$attempt" -lt 5 ] || exit 1
+            echo "hdiutil create failed (attempt $attempt); retrying" >&2
+            rm -f "dist/$DMG"
+            sleep 10
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: hexternal-${{ needs.resolve.outputs.short }}-macos-arm64
+          path: dist/${{ env.DMG }}
+          retention-days: 3
+          if-no-files-found: error
+
+  # Download every platform, give the files stable names, and replace the
+  # assets + notes of the one rolling pre-release.
+  publish:
+    name: Update the preview pre-release
+    needs: [resolve, desktop, installers, macos]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      SHA: ${{ needs.resolve.outputs.sha }}
+      SHORT: ${{ needs.resolve.outputs.short }}
+      VERSION: ${{ needs.resolve.outputs.version }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: hexternal-${{ needs.resolve.outputs.short }}-*
+          path: in
+          merge-multiple: true
+
+      - name: Stage assets with stable names
+        run: |
+          set -euo pipefail
+          mkdir -p release
+          v="$VERSION"
+          # Linux x64/ARM64: bare executable, .deb and .rpm.
+          for arch in x64 arm64; do
+            cp "in/hex-$v-linux-$arch" "release/hexternal-linux-$arch"
+            cp "in/hex-$v-linux-$arch.deb" "release/hexternal-linux-$arch.deb"
+            cp "in/hex-$v-linux-$arch.rpm" "release/hexternal-linux-$arch.rpm"
+          done
+          # Windows x64/ARM64: bare executables (GUI hex.exe + console hex.com)
+          # and the installers.
+          for arch in x64 arm64; do
+            cp "in/hex-$v-windows-$arch.exe" "release/hexternal-windows-$arch.exe"
+            cp "in/hex-$v-windows-$arch.com" "release/hexternal-windows-$arch.com"
+            cp "in/hex-setup-$v-windows-$arch.exe" "release/hexternal-windows-$arch-setup.exe"
+          done
+          # macOS arm64: the Hex Test.app DMG.
+          cp "in/hexternal-$SHORT-macos-arm64.dmg" release/hexternal-macos-arm64.dmg
+          (cd release && sha256sum * > SHA256SUMS)
+          ls -lh release
+
+      - name: Write the release notes
+        run: |
+          cat > notes.md <<EOF
+          Rolling **unsigned preview** of Hexternal, built from \`$SHA\` (\`$SHORT\`) on $(date -u +%Y-%m-%d).
+          Every push to \`dev\` replaces this release's assets with the newest build.
+
+          - [Workflow run]($RUN_URL)
+          - [Source]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/tree/$SHA)
+          - [Hybrid cloud transcription guide]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/blob/$SHA/docs/hexternal.md)
+
+          ## Downloads
+
+          | Platform | Files |
+          | --- | --- |
+          | Linux x86_64 | \`hexternal-linux-x64\` (bare), \`.deb\`, \`.rpm\` |
+          | Linux ARM64 | \`hexternal-linux-arm64\` (bare), \`.deb\`, \`.rpm\` |
+          | Windows x64 | \`hexternal-windows-x64-setup.exe\` (installer), \`hexternal-windows-x64.exe\` (GUI), \`hexternal-windows-x64.com\` (console) |
+          | Windows ARM64 | \`hexternal-windows-arm64-setup.exe\`, \`hexternal-windows-arm64.exe\`, \`hexternal-windows-arm64.com\` |
+          | macOS Apple silicon (macOS 15+) | \`hexternal-macos-arm64.dmg\` (contains **Hex Test.app**) |
+
+          \`SHA256SUMS\` lists every file above.
+
+          ## Run it
+
+          **Linux:** \`chmod +x hexternal-linux-x64\`. Bare executable: \`./hexternal-linux-x64\` (starts the listener and opens the window) or \`./hexternal-linux-x64 app\`. Packages: \`sudo apt install ./hexternal-linux-x64.deb\` / \`sudo dnf install ./hexternal-linux-x64.rpm\`; the package installs \`hex\` and starts the user service.
+
+          **Windows:** run \`hexternal-windows-x64-setup.exe\` (SmartScreen: More info → Run anyway), or the bare \`.exe\` without installing. These are unsigned test builds and never self-update. The installed binary is named \`hex\`.
+
+          **macOS:** quit any running Hex Test, open the DMG, drag **Hex Test** to Applications, then \`xattr -dr com.apple.quarantine "/Applications/Hex Test.app"\` and open it. It installs beside an existing Hex under the \`anomaly.hex.test\` id and never self-updates; grant microphone/accessibility permissions again. Open **Settings › General › Cloud transcription** to choose a provider (or configure it with \`hex provider key\` / \`hex provider use\` before launch).
+
+          ## What is in this build
+
+          - Hex's local speech models, unchanged.
+          - Hybrid cloud providers: OpenAI, Google Gemini, xAI Grok, Mistral, Groq, Deepgram, AssemblyAI, ElevenLabs, Together AI, OpenRouter, and Custom OpenAI-compatible endpoints. Configure in **Settings › General › Cloud transcription**, or with \`hex provider list|use|key\`.
+          - Read [docs/hexternal.md]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/blob/$SHA/docs/hexternal.md) for keys, privacy, CLI and limitations.
+
+          **Preview limits:** unsigned builds; no automatic updates; macOS ships as Hex Test.app; live streaming (\`/streams\`), Meetings and Annotate words stay local; macOS/Windows need real-machine feedback.
+          EOF
+
+      - name: Publish or update the rolling pre-release
+        run: |
+          set -euo pipefail
+          if gh release view "$PREVIEW_TAG" >/dev/null 2>&1; then
+            # Replace the assets so no file from an older build survives.
+            gh release view "$PREVIEW_TAG" --json assets --jq '.assets[].name' |
+              while IFS= read -r name; do
+                [ -n "$name" ] && gh release delete-asset "$PREVIEW_TAG" "$name" -y
+              done
+            gh release edit "$PREVIEW_TAG" \
+              --prerelease --latest=false \
+              --title "$PREVIEW_TITLE" \
+              --notes-file notes.md
+            # Move the tag to the fresh commit so the release links to its build.
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/git/refs/tags/$PREVIEW_TAG" \
+              -f sha="$SHA" -F force=true >/dev/null || true
+          else
+            gh release create "$PREVIEW_TAG" \
+              --prerelease --latest=false \
+              --title "$PREVIEW_TITLE" \
+              --notes-file notes.md \
+              --target "$SHA"
+          fi
+          gh release upload "$PREVIEW_TAG" release/* --clobber
+          gh release view "$PREVIEW_TAG" \
+            --json url,name,isPrerelease,assets \
+            --jq '{url, name, isPrerelease, assets: [.assets[].name]}'
