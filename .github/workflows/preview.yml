@@ -149,6 +149,8 @@ jobs:
       actions: read
     env:
       GH_TOKEN: ${{ github.token }}
+      # `gh release` needs a repository; this job deliberately has no checkout.
+      GH_REPO: ${{ github.repository }}
       SHA: ${{ needs.resolve.outputs.sha }}
       SHORT: ${{ needs.resolve.outputs.short }}
       VERSION: ${{ needs.resolve.outputs.version }}
